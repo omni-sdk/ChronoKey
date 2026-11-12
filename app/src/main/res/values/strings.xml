@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChronoKey</string>
+    <string name="home_title">验证器</string>
+    <string name="add_token">添加令牌</string>
+    <string name="scan_qr">扫码添加</string>
+    <string name="manual_entry">手动输入</string>
+    <string name="camera_permission_title">需要相机权限</string>
+    <string name="camera_permission_msg">扫码添加令牌需要相机权限，请在设置中开启。</string>
+    <string name="invalid_qr">不是有效的 TOTP 二维码</string>
+    <string name="confirm_save">确认保存</string>
+    <string name="cancel">取消</string>
+    <string name="delete">删除</string>
+    <string name="copied">验证码已复制</string>
+    <string name="empty_list">还没有令牌，点击 + 添加</string>
+    <string name="flashlight">闪光灯</string>
+    <string name="issuer">发行方</string>
+    <string name="account">账号</string>
+    <string name="secret">密钥 (Base32)</string>
+    <string name="period">周期</string>
+    <string name="digits">位数</string>
+    <string name="algorithm">算法</string>
+    <string name="save">保存</string>
+</resources>
