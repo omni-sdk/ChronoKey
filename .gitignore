@@ -14,3 +14,4 @@ keystore.properties
 *.apk
 *.aab
 *.log
+!release/*.apk
