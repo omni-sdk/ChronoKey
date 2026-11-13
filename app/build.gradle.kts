@@ -22,8 +22,8 @@ android {
         applicationId = "com.chronokey"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("boolean", "PASSKEY_ENABLED", "true")
@@ -96,6 +96,7 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraxVersion")
 
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.credentials:credentials:1.3.0")

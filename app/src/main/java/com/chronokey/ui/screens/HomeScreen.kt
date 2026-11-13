@@ -55,7 +55,8 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onScan: () -> Unit,
     onManual: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onPasskeyClick: (Long) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -63,7 +64,7 @@ fun HomeScreen(
     var actionTarget by remember { mutableStateOf<TokenUi?>(null) }
     var pendingDelete by remember { mutableStateOf<TotpItem?>(null) }
     var editing by remember { mutableStateOf<TotpItem?>(null) }
-    var passkeyDetail by remember { mutableStateOf<PasskeyItem?>(null) }
+    var passkeyLongPress by remember { mutableStateOf<PasskeyItem?>(null) }
     var passkeyDelete by remember { mutableStateOf<PasskeyItem?>(null) }
 
     Scaffold(
@@ -117,8 +118,8 @@ fun HomeScreen(
                                 createdAt = pk.createdAt,
                                 lastUsedAt = pk.lastUsedAt,
                                 tags = pk.tags,
-                                onClick = { passkeyDetail = pk },
-                                onLongClick = { passkeyDetail = pk }
+                                onClick = { onPasskeyClick(pk.id) },
+                                onLongClick = { passkeyLongPress = pk }
                             )
                         }
                         items(state.filtered, key = { "totp-${it.item.id}" }) { token ->
@@ -196,21 +197,20 @@ fun HomeScreen(
         )
     }
 
-    passkeyDetail?.let { pk ->
+    passkeyLongPress?.let { pk ->
         AlertDialog(
-            onDismissRequest = { passkeyDetail = null },
+            onDismissRequest = { passkeyLongPress = null },
             title = { Text(pk.rpName.ifBlank { pk.rpId }) },
-            text = {
-                Column {
-                    Text("账号：${pk.account}")
-                    Text("RP ID：${pk.rpId}")
-                    Text("标签：${pk.tags.ifBlank { "无" }}")
-                    Text("私钥由系统托管，本应用无法查看或导出")
-                }
-            },
-            confirmButton = { TextButton(onClick = { passkeyDetail = null }) { Text("关闭") } },
+            text = { Text("账号：${pk.account}") },
+            confirmButton = { TextButton(onClick = { passkeyLongPress = null }) { Text("关闭") } },
             dismissButton = {
-                TextButton(onClick = { passkeyDelete = pk; passkeyDetail = null }) { Text("删除凭据") }
+                Column {
+                    TextButton(onClick = {
+                        onPasskeyClick(pk.id)
+                        passkeyLongPress = null
+                    }) { Text("查看详情") }
+                    TextButton(onClick = { passkeyDelete = pk; passkeyLongPress = null }) { Text("删除") }
+                }
             }
         )
     }
@@ -218,8 +218,8 @@ fun HomeScreen(
     passkeyDelete?.let { pk ->
         AlertDialog(
             onDismissRequest = { passkeyDelete = null },
-            title = { Text("删除通行密钥") },
-            text = { Text("将移除本应用中的元信息记录。系统凭据库中的私钥请在系统设置中管理。") },
+            title = { Text("删除登记") },
+            text = { Text("将移除本应用中的元信息与保存的原始二维码内容。系统凭据库中的私钥请在系统设置中管理。") },
             confirmButton = {
                 TextButton(onClick = { viewModel.deletePasskey(pk); passkeyDelete = null }) { Text("删除") }
             },

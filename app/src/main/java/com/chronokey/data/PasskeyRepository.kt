@@ -7,13 +7,12 @@ import kotlinx.coroutines.flow.Flow
 /**
  * Passkey 仓库层。
  *
- * 只管理元信息；私钥由系统 CredentialManager 托管，绝不经过这里。
+ * 只管理元信息与扫码原文；私钥由系统 CredentialManager 托管，绝不经过这里。
  */
 class PasskeyRepository(private val dao: PasskeyDao) {
 
     fun observeAll(): Flow<List<PasskeyItem>> = dao.observeAll()
 
-    /** 备份导出使用：一次性取全部元信息。 */
     suspend fun getAllOnce(): List<PasskeyItem> = dao.getAll()
 
     suspend fun add(
@@ -21,14 +20,18 @@ class PasskeyRepository(private val dao: PasskeyDao) {
         rpName: String,
         account: String,
         credentialId: String,
-        tags: String = ""
+        tags: String = "",
+        source: String = PasskeyItem.SOURCE_SYSTEM,
+        rawPayload: String = ""
     ): Long = dao.insert(
         PasskeyItem(
             rpId = rpId,
             rpName = rpName,
             account = account,
             credentialId = credentialId,
-            tags = tags
+            tags = tags,
+            source = source,
+            rawPayload = rawPayload
         )
     )
 

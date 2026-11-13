@@ -7,7 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 /**
- * 应用数据库（schema v2）。
+ * 应用数据库（schema v4）。
  *
  * 迁移策略：
  * - 禁止 fallbackToDestructiveMigration，禁止升级删库
@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
  */
 @Database(
     entities = [TotpItem::class, PasskeyItem::class],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,13 +26,10 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         private const val TAG = "AppDatabase"
         private const val DB_NAME = "chronokey.db"
-        const val TARGET_VERSION = 2
+        const val TARGET_VERSION = 4
 
         @Volatile private var INSTANCE: AppDatabase? = null
 
-        /**
-         * 打开数据库。迁移失败时回滚快照并抛出异常，由 UI 层提示，绝不静默清库。
-         */
         fun get(context: Context): AppDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: open(context).also { INSTANCE = it }

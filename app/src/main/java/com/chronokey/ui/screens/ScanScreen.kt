@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +52,7 @@ import androidx.core.content.ContextCompat
 import com.chronokey.domain.OtpUriParser
 import com.chronokey.passkey.PasskeySupport
 import com.chronokey.ui.HomeViewModel
+import com.chronokey.ui.components.PasskeyRegisterDialog
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
@@ -66,7 +66,7 @@ private const val TAG = "ScanScreen"
 /**
  * 扫码页。识别结果按类型分流：
  * - otpauth → TOTP 确认入库
- * - webauthn / fido → 通行密钥请求提示（自研 caBLE 扫码注册暂缓，走系统 CredentialManager）
+ * - FIDO:/webauthn/fido → 通行密钥，提示并支持登记原始内容
  * - 其他 → 文本预览
  */
 @OptIn(ExperimentalPermissionsApi::class, ExperimentalMaterial3Api::class)
@@ -79,7 +79,8 @@ fun ScanScreen(
     var parsed by remember { mutableStateOf<OtpUriParser.Parsed?>(null) }
     var invalidQr by remember { mutableStateOf(false) }
     var textPreview by remember { mutableStateOf<String?>(null) }
-    var passkeyNotice by remember { mutableStateOf<String?>(null) }
+    var passkeyPayload by remember { mutableStateOf<String?>(null) }
+    var showRegister by remember { mutableStateOf(false) }
     var scanLocked by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -113,13 +114,7 @@ fun ScanScreen(
                                 val p = OtpUriParser.parse(raw)
                                 if (p != null) parsed = p else invalidQr = true
                             }
-                            OtpUriParser.QrKind.PASSKEY -> {
-                                passkeyNotice = if (PasskeySupport.isAvailable()) {
-                                    "已识别通行密钥请求。跨设备 caBLE 扫码注册由系统凭据服务接管，本版本暂未自研该传输层。请在支持通行密钥的网站或系统设置中发起注册。"
-                                } else {
-                                    PasskeySupport.unavailableReason() ?: "当前系统不支持通行密钥"
-                                }
-                            }
+                            OtpUriParser.QrKind.PASSKEY -> passkeyPayload = raw
                             OtpUriParser.QrKind.TEXT -> textPreview = raw
                         }
                     }
@@ -173,13 +168,35 @@ fun ScanScreen(
         )
     }
 
-    passkeyNotice?.let { msg ->
+    passkeyPayload?.let { payload ->
         AlertDialog(
-            onDismissRequest = { passkeyNotice = null; releaseLock() },
-            title = { Text("通行密钥") },
-            text = { Text(msg) },
+            onDismissRequest = { passkeyPayload = null; releaseLock() },
+            title = { Text("已识别通行密钥二维码") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(buildPasskeyNotice(), style = MaterialTheme.typography.bodyMedium)
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { passkeyNotice = null; releaseLock() }) { Text("知道了") }
+                TextButton(onClick = { showRegister = true }) { Text("登记到台账") }
+            },
+            dismissButton = {
+                TextButton(onClick = { passkeyPayload = null; releaseLock() }) { Text("关闭") }
+            }
+        )
+    }
+
+    if (showRegister) {
+        PasskeyRegisterDialog(
+            placeholderId = "scan",
+            onDismiss = { showRegister = false; passkeyPayload = null; releaseLock() },
+            onSave = { rpName, rpId, account, tags ->
+                val raw = passkeyPayload.orEmpty()
+                viewModel.addScannedPasskey(rpName, rpId, account, tags, raw)
+                showRegister = false
+                passkeyPayload = null
+                releaseLock()
+                onBack()
             }
         )
     }
@@ -200,10 +217,14 @@ fun ScanScreen(
     }
 }
 
-/**
- * 相机预览与二维码分析。
- * @param locked 为 true 时暂停回调，避免同一码重复触发；由外层在弹窗关闭后置回 false。
- */
+private fun buildPasskeyNotice(): String {
+    val base = "这是通行密钥（Passkey）跨设备注册码，不是 TOTP 验证码，无法生成动态口令。\n\n" +
+        "它的用途是让手机作为认证器，与电脑浏览器配对完成注册。私钥由系统凭据服务生成并托管，本应用无法读取。\n\n" +
+        "你可以把这次扫码登记到台账，方便日后查看是哪个站点、哪个账号配置了通行密钥，并可随时调出原始二维码内容。\n\n"
+    val reason = PasskeySupport.unavailableReason()
+    return if (reason != null) base + "系统通行密钥能力：$reason" else base + "系统通行密钥能力：可用"
+}
+
 @Composable
 private fun CameraPreview(
     locked: Boolean,
@@ -215,6 +236,7 @@ private fun CameraPreview(
     val executor = remember { Executors.newSingleThreadExecutor() }
     val scanner = remember { BarcodeScanning.getClient() }
     val lockedState = rememberUpdatedState(locked)
+    val resultState = rememberUpdatedState(onQrResult)
     var flashOn by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
 
@@ -235,7 +257,7 @@ private fun CameraPreview(
                     imageProxy.close()
                     return@setAnalyzer
                 }
-                processImageProxy(scanner, imageProxy, onQrResult)
+                processImageProxy(scanner, imageProxy) { raw -> resultState.value(raw) }
             }
             try {
                 provider.unbindAll()
@@ -266,9 +288,7 @@ private fun CameraPreview(
                 .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp))
                 .background(Color.Transparent)
         )
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)
-        ) {
+        Column(modifier = Modifier.align(Alignment.BottomCenter).padding(24.dp)) {
             IconButton(onClick = {
                 flashOn = !flashOn
                 camera?.cameraControl?.enableTorch(flashOn)

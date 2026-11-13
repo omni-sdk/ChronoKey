@@ -117,6 +117,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 按 id 从当前列表取 Passkey 条目，供详情页使用。 */
+    fun findPasskey(id: Long): PasskeyItem? =
+        _uiState.value.passkeys.firstOrNull { it.id == id }
+
     fun setQuery(q: String) = _uiState.update { it.copy(query = q) }
 
     fun addToken(issuer: String, account: String, secret: String, period: Int, digits: Int, algorithm: String, tags: String = "") {
@@ -125,7 +129,27 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addPasskey(rpId: String, rpName: String, account: String, credentialId: String) {
         viewModelScope.launch {
-            passkeyRepo?.add(rpId, rpName, account, credentialId)
+            passkeyRepo?.add(rpId, rpName, account, credentialId, source = PasskeyItem.SOURCE_SYSTEM)
+        }
+    }
+
+    fun addScannedPasskey(
+        rpName: String,
+        rpId: String,
+        account: String,
+        tags: String,
+        rawPayload: String
+    ) {
+        viewModelScope.launch {
+            passkeyRepo?.add(
+                rpId = rpId,
+                rpName = rpName,
+                account = account,
+                credentialId = "scan-${System.currentTimeMillis()}",
+                tags = tags,
+                source = PasskeyItem.SOURCE_SCAN_LOG,
+                rawPayload = rawPayload
+            )
         }
     }
 
