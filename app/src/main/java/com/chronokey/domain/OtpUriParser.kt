@@ -3,8 +3,11 @@ package com.chronokey.domain
 import android.net.Uri
 
 /**
- * 解析 otpauth://totp/issuer:account?secret=...&period=30&digits=6&algorithm=SHA1
- * 不支持 hotp。
+ * 二维码内容分流与 otpauth 解析。
+ *
+ * - otpauth://totp/...  → TOTP 添加
+ * - webauthn:// 或包含 publicKey 的 JSON → 通行密钥请求
+ * - 其他 → 纯文本
  */
 object OtpUriParser {
 
@@ -17,6 +20,23 @@ object OtpUriParser {
         val algorithm: String
     )
 
+    enum class QrKind { TOTP, PASSKEY, TEXT }
+
+    /** 仅判断类型，不解析细节。 */
+    fun classify(raw: String): QrKind {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("otpauth://", ignoreCase = true) -> QrKind.TOTP
+            trimmed.startsWith("webauthn://", ignoreCase = true) -> QrKind.PASSKEY
+            trimmed.startsWith("fido://", ignoreCase = true) -> QrKind.PASSKEY
+            trimmed.startsWith("{") && trimmed.contains("publicKey", ignoreCase = true) -> QrKind.PASSKEY
+            else -> QrKind.TEXT
+        }
+    }
+
+    /**
+     * 解析 otpauth 链接。仅支持 totp，secret 必须为合法 Base32。
+     */
     fun parse(raw: String): Parsed? {
         return try {
             val uri = Uri.parse(raw)

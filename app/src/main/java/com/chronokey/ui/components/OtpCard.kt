@@ -27,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * TOTP 卡片。enabled=false 时置灰并隐藏倒计时进度。
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OtpCard(
@@ -35,9 +38,12 @@ fun OtpCard(
     code: String,
     remaining: Int,
     progress: Float,
+    enabled: Boolean = true,
+    tags: String = "",
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val alpha = if (enabled) 1f else 0.45f
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -61,13 +67,21 @@ fun OtpCard(
                         Text(
                             text = issuer,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
                         )
                         Text(
                             text = account,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)
                         )
+                        if (tags.isNotBlank()) {
+                            Text(
+                                text = tags,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = alpha)
+                            )
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(
@@ -75,25 +89,33 @@ fun OtpCard(
                         style = MaterialTheme.typography.headlineSmall,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
                         fontSize = 28.sp
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .background(Color.Transparent),
-                    color = if (remaining <= 5) Color(0xFFB3261E) else MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${remaining}s",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (enabled) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .background(Color.Transparent),
+                        color = if (remaining <= 5) Color(0xFFB3261E) else MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "${remaining}s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "已禁用",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

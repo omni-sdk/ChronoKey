@@ -3,19 +3,18 @@ package com.chronokey.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.chronokey.data.PasskeyRepository
 import com.chronokey.data.TotpRepository
 import com.chronokey.data.local.AppDatabase
+import com.chronokey.data.local.MigrationFailedException
+import com.chronokey.data.local.PasskeyItem
 import com.chronokey.data.local.TotpItem
 import com.chronokey.domain.TotpEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 data class TokenUi(
     val item: TotpItem,
@@ -27,11 +26,38 @@ data class TokenUi(
 
 data class HomeUiState(
     val tokens: List<TokenUi> = emptyList(),
-    val loading: Boolean = true
-)
+    val passkeys: List<PasskeyItem> = emptyList(),
+    val query: String = "",
+    val loading: Boolean = true,
+    val fatalError: String? = null
+) {
+    val filtered: List<TokenUi>
+        get() = if (query.isBlank()) tokens else tokens.filter {
+            it.item.issuer.contains(query, true) ||
+                it.item.account.contains(query, true) ||
+                it.item.tags.contains(query, true)
+        }
+
+    val filteredPasskeys: List<PasskeyItem>
+        get() = if (query.isBlank()) passkeys else passkeys.filter {
+            it.rpName.contains(query, true) ||
+                it.rpId.contains(query, true) ||
+                it.account.contains(query, true) ||
+                it.tags.contains(query, true)
+        }
+
+    val isEmpty: Boolean get() = filtered.isEmpty() && filteredPasskeys.isEmpty()
+}
 
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
-    private val repo = TotpRepository(AppDatabase.get(app).totpDao())
+
+    private val db: AppDatabase? = runCatching { AppDatabase.get(app) }
+        .onFailure { if (it is MigrationFailedException) initError = it.message }
+        .getOrNull()
+
+    private var initError: String? = null
+    private val repo = db?.let { TotpRepository(it.totpDao()) }
+    private val passkeyRepo = db?.let { PasskeyRepository(it.passkeyDao()) }
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -39,20 +65,23 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var plainSecretCache: Map<Long, String> = emptyMap()
 
     init {
-        viewModelScope.launch {
-            repo.observeAll().collectLatest { items ->
-                refreshPlainSecrets(items)
+        if (repo == null) {
+            _uiState.update { it.copy(loading = false, fatalError = initError ?: "数据库不可用") }
+        } else {
+            viewModelScope.launch {
+                repo.observeAll().collect { items -> refreshPlainSecrets(items) }
             }
+            viewModelScope.launch {
+                passkeyRepo?.observeAll()?.collect { list ->
+                    _uiState.update { it.copy(passkeys = list) }
+                }
+            }
+            startTicker()
         }
-        startTicker()
     }
 
     private suspend fun refreshPlainSecrets(items: List<TotpItem>) {
-        val map = mutableMapOf<Long, String>()
-        for (item in items) {
-            val plain = repo.getPlainSecret(item.id).orEmpty()
-            map[item.id] = plain
-        }
+        val map = items.associate { it.id to repo?.getPlainSecret(it.id).orEmpty() }
         plainSecretCache = map
         _uiState.update { it.copy(tokens = buildTokens(items), loading = false) }
     }
@@ -61,7 +90,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis() / 1000
         return items.map { item ->
             val secret = plainSecretCache[item.id].orEmpty()
-            val code = if (secret.isNotEmpty()) {
+            val code = if (item.enabled && secret.isNotEmpty()) {
                 runCatching {
                     TotpEngine.generate(secret, now, item.period, item.digits, item.algorithm)
                 }.getOrDefault("------")
@@ -88,15 +117,35 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun addToken(issuer: String, account: String, secret: String, period: Int, digits: Int, algorithm: String) {
+    fun setQuery(q: String) = _uiState.update { it.copy(query = q) }
+
+    fun addToken(issuer: String, account: String, secret: String, period: Int, digits: Int, algorithm: String, tags: String = "") {
+        viewModelScope.launch { repo?.add(issuer, account, secret, period, digits, algorithm, tags) }
+    }
+
+    fun addPasskey(rpId: String, rpName: String, account: String, credentialId: String) {
         viewModelScope.launch {
-            repo.add(issuer, account, secret, period, digits, algorithm)
+            passkeyRepo?.add(rpId, rpName, account, credentialId)
         }
     }
 
+    fun updateToken(item: TotpItem) {
+        viewModelScope.launch { repo?.update(item) }
+    }
+
+    fun setEnabled(item: TotpItem, enabled: Boolean) {
+        viewModelScope.launch { repo?.setEnabled(item, enabled) }
+    }
+
     fun deleteToken(item: TotpItem) {
-        viewModelScope.launch {
-            repo.delete(item)
-        }
+        viewModelScope.launch { repo?.delete(item) }
+    }
+
+    fun deletePasskey(item: PasskeyItem) {
+        viewModelScope.launch { passkeyRepo?.delete(item) }
+    }
+
+    fun markUsed(item: TotpItem) {
+        viewModelScope.launch { repo?.markUsed(item) }
     }
 }

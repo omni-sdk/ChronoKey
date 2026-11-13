@@ -1,18 +1,31 @@
 # ChronoKey
 
-离线优先的 Android TOTP 验证器，支持摄像头扫描 `otpauth://totp` 二维码与手动录入，兼容 GitHub 等标准 TOTP 服务。生成验证码完全离线，联网仅作为后续可选扩展。
+离线优先的 Android 凭据管理器：TOTP 验证码 + Passkey 元信息。生成验证码完全离线，Passkey 私钥由系统托管。
 
-## 功能特性
+## 功能
 
-- 摄像头扫码添加：CameraX 预览 + ML Kit Barcode，仅识别 `otpauth://totp`，识别成功后立即停止分析，避免重复解析
-- 手动录入：发行方、账号、Base32 密钥，支持周期、位数、算法选择，入库前校验 Base32 合法性
-- 令牌列表：发行方 + 账号 + 6 位动态验证码，30 秒倒计时进度条，归零自动刷新
-- 一键复制：点击卡片复制当前验证码到剪贴板
-- 长按删除：长按卡片弹出确认对话框
-- 全局单计时器：一个 1 秒 StateFlow 驱动全部令牌刷新，避免每卡片独立定时器造成抖动与泄漏
-- 本地加密存储：Room 持久化，secret 字段使用 Android Keystore 中的 AES-GCM 密钥加密，禁止明文入库
-- 离线可用：无网络时扫码、生成验证码全部可用
-- 深色/浅色主题：跟随系统
+### TOTP
+- 摄像头扫码添加，仅识别 `otpauth://totp`
+- 手动录入，Base32 校验，可选周期 / 位数 / 算法
+- 列表 30 秒倒计时自动刷新
+- 点击复制（可配置自动清理），长按菜单：复制 / 编辑 / 启停 / 删除
+- 全局搜索：发行方、账号、标签
+- 启用 / 禁用、自定义标签
+
+### Passkey（Android 14+）
+- 基于 Android CredentialManager 发起注册与认证
+- 私钥由系统 CredentialManager / Keystore 托管，不落 App 数据库
+- 仅保存元信息：RP、账号、credentialId、创建与最后使用时间
+- 与 TOTP 同列表展示，钥匙图标区分
+- 编译开关 `PASSKEY_ENABLED` 可整体关闭，打纯 TOTP 包
+
+### 安全与体验
+- Room 持久化，secret 字段 AES-GCM 加密，密钥在 Android Keystore
+- 数据库迁移显式执行，迁移前快照，失败回滚，禁止升级删库
+- 应用锁：指纹 / 人脸 / 设备凭据，切后台 30 秒自动锁定
+- 剪贴板定时清理
+- 本地日志面板，不记录密钥与验证码
+- 加密备份导出 / 导入，冲突逐项选择，不静默覆盖
 
 ## 技术栈
 
@@ -21,135 +34,63 @@
 | 语言 | Kotlin 2.0.21 |
 | UI | Jetpack Compose + Material3 |
 | 路由 | Navigation Compose |
-| 权限 | Accompanist Permissions |
 | 相机 | CameraX 1.3.4 |
-| 二维码识别 | ML Kit Barcode Scanning 17.3.0 |
-| 数据库 | Room 2.6.1（KSP） |
-| 加密 | Android Keystore + AES/GCM/NoPadding |
-| 异步 | Kotlin Coroutine + StateFlow |
+| 二维码 | ML Kit Barcode Scanning 17.3.0 |
+| 数据库 | Room 2.6.1（KSP），schema v2 |
+| 加密 | Android Keystore AES-GCM；备份 PBKDF2 + AES-256-GCM |
+| 生物识别 | androidx.biometric 1.1.0 |
+| 通行密钥 | androidx.credentials 1.3.0 |
 | 构建 | AGP 8.7.2 + Gradle 8.10.2 + JDK 17 目标 |
 
 ## 目录结构
 
 ```
 ChronoKey/
-├── app/
-│   ├── build.gradle.kts
-│   ├── proguard-rules.pro
-│   └── src/
-│       ├── main/
-│       │   ├── AndroidManifest.xml
-│       │   ├── java/com/chronokey/
-│       │   │   ├── ChronoKeyApp.kt
-│       │   │   ├── MainActivity.kt
-│       │   │   ├── data/
-│       │   │   │   ├── TotpRepository.kt
-│       │   │   │   └── local/
-│       │   │   │       ├── AppDatabase.kt
-│       │   │   │       ├── SecureStorage.kt
-│       │   │   │       ├── TotpDao.kt
-│       │   │   │       └── TotpItem.kt
-│       │   │   ├── domain/
-│       │   │   │   ├── OtpUriParser.kt
-│       │   │   │   └── TotpEngine.kt
-│       │   │   └── ui/
-│       │   │       ├── ViewModel.kt
-│       │   │       ├── components/OtpCard.kt
-│       │   │       ├── navigation/AppNavHost.kt
-│       │   │       ├── screens/HomeScreen.kt
-│       │   │       ├── screens/ManualEntryScreen.kt
-│       │   │       ├── screens/ScanScreen.kt
-│       │   │       └── theme/Theme.kt
-│       │   └── res/
-│       │       ├── drawable/ic_launcher.xml
-│       │       ├── values/strings.xml
-│       │       ├── values/themes.xml
-│       │       └── xml/backup_rules.xml
-│       │       └── xml/data_extraction_rules.xml
-│       └── test/java/com/chronokey/TotpEngineTest.kt
-├── build.gradle.kts
-├── settings.gradle.kts
-├── gradle.properties
-├── gradle/wrapper/gradle-wrapper.properties
-└── docs/
+├── app/src/main/java/com/chronokey/
+│   ├── data/
+│   │   ├── TotpRepository.kt
+│   │   ├── PasskeyRepository.kt
+│   │   ├── backup/          备份编解码与加解密
+│   │   └── local/           Room 实体、DAO、迁移、快照、Keystore
+│   ├── domain/              TOTP 引擎、otpauth 解析与二维码分流
+│   ├── passkey/             可用性判定、CredentialManager 协调、响应解析
+│   ├── security/            应用锁、设置存储
+│   ├── ui/                  ViewModel、页面、组件、主题、导航
+│   └── util/                本地日志
+├── release/                 发布 APK 与说明
+├── docs/                    架构与构建文档
+└── gradle/                  wrapper 配置
 ```
-
-## 环境要求
-
-- JDK 17 或 21（Gradle 运行环境建议 17/21，避免使用过新 JDK 导致插件不兼容）
-- Android SDK：platforms;android-36、build-tools;34.0.0 或 36.0.0、platform-tools
-- Gradle 8.10.2（或使用项目 wrapper）
-- 设备/模拟器：Android 7.0（API 24）及以上
 
 ## 构建
 
-1. 配置 SDK 路径（项目根目录 `local.properties`）：
-
-```
-sdk.dir=D\:\\env\\android-sdk
-```
-
-2. 设置 JAVA_HOME 指向 JDK 17/21，执行：
-
 ```bat
+set "JAVA_HOME=D:\env\jdk-21.0.5+11"
+set "PATH=%JAVA_HOME%\bin;%PATH%"
 gradle :app:assembleDebug --no-daemon
+gradle :app:assembleRelease --no-daemon
 ```
 
-3. 产物：
+`local.properties` 指定 SDK 路径；`keystore.properties` 指定 release 签名，二者均不提交。
 
-```
-app/build/outputs/apk/debug/app-debug.apk
-```
+## 版本与迁移
 
-## 安装与运行
+| 版本 | schema | 说明 |
+| --- | --- | --- |
+| 1.0.0 | v1 | 初始版本 |
+| 1.1.0 | v2 | 新增启停、标签、Passkey 元信息、应用锁、备份 |
 
-```bat
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.chronokey/.MainActivity
-```
+升级使用同一签名密钥，首次启动执行 `MIGRATION_1_2`，迁移前快照至 `filesDir/migration_backup`，失败回滚并提示。
 
-## 使用说明
+## 已知限制
 
-1. 首页点击右下角 `+`，选择「扫码添加」或「手动输入」
-2. 扫码：授权相机权限后对准 `otpauth://totp` 二维码，识别成功弹出确认框，保存后返回首页
-3. 手动：填写发行方、账号、Base32 密钥，可选周期/位数/算法，保存
-4. 首页点击卡片复制验证码；长按卡片删除
-5. 倒计时条归零时验证码自动刷新
+- Passkey 需要 Android 14+，低版本隐藏入口
+- 跨设备 caBLE 扫码注册由系统凭据服务接管，本版本未自研 CTAP2/caBLE 传输层
+- 不支持 USB/NFC 硬件安全密钥（YubiKey）
+- 备份仅含 TOTP 密文与 Passkey 元信息，不含 Passkey 私钥
+- compileSdk 36 下 AGP 8.7.2 有兼容性警告
 
-支持的 otpauth 参数：
+## 下载
 
-```
-otpauth://totp/Issuer:account?secret=BASE32&period=30&digits=6&algorithm=SHA1
-```
-
-仅支持 `totp`，不支持 `hotp`。算法支持 SHA1 / SHA256 / SHA512。
-
-## 安全设计
-
-- 密钥加密：`SecureStorage` 使用 Android Keystore 生成 AES-256-GCM 密钥，密文格式 `base64(iv):base64(cipherText)`
-- 数据库：Room 单表 `totp_items`，secret 字段始终存密文
-- 备份排除：`backup_rules.xml` 与 `data_extraction_rules.xml` 排除 database 域，避免云备份与设备迁移带走密文数据库
-- 日志：代码不打印 secret 与验证码
-- 令牌与凭据：仓库不包含任何访问令牌
-- 卸载清空：数据库随应用卸载删除
-
-注意：Keystore 密钥与设备绑定，卸载重装后旧密文无法解密，属预期行为。
-
-## 测试
-
-```bat
-gradle :app:testDebugUnitTest --no-daemon
-```
-
-`TotpEngineTest` 覆盖 RFC 6238 SHA1 测试向量、Base32 合法性、剩余秒数计算。
-
-## 已知限制与后续计划
-
-- 当前仅调试签名，发布需配置正式签名
-- 可选扩展：NTP 校时、加密备份导入导出、搜索、排序置顶、生物识别、批量操作、HOTP
-- compileSdk 36 下 AGP 8.7.2 会给出兼容性警告，可升级 AGP 或抑制警告
-- 部分 Compose API 已弃用（ArrowBack、menuAnchor、LocalLifecycleOwner），后续统一替换
-
-## 版本
-
-- v1.0.0 初始版本：扫码、手动录入、列表、复制、删除、TOTP 引擎、加密存储
+- https://gitee.com/omni-kit/chrono-key/releases
+- https://gitcode.com/omni-kit/ChronoKey
