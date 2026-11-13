@@ -7,7 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 /**
- * 应用数据库（schema v4）。
+ * 应用数据库（schema v5）。
  *
  * 迁移策略：
  * - 禁止 fallbackToDestructiveMigration，禁止升级删库
@@ -15,18 +15,20 @@ import androidx.room.RoomDatabase
  * - 迁移由 [Migrations.ALL] 顺序执行，幂等
  */
 @Database(
-    entities = [TotpItem::class, PasskeyItem::class],
-    version = 4,
+    entities = [TotpItem::class, PasskeyItem::class, SshFidoItem::class, HwKeyItem::class],
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun totpDao(): TotpDao
     abstract fun passkeyDao(): PasskeyDao
+    abstract fun sshFidoDao(): SshFidoDao
+    abstract fun hwKeyDao(): HwKeyDao
 
     companion object {
         private const val TAG = "AppDatabase"
         private const val DB_NAME = "chronokey.db"
-        const val TARGET_VERSION = 4
+        const val TARGET_VERSION = 5
 
         @Volatile private var INSTANCE: AppDatabase? = null
 

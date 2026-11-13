@@ -32,7 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.chronokey.data.HwKeyRepository
 import com.chronokey.data.PasskeyRepository
+import com.chronokey.data.SshFidoRepository
 import com.chronokey.data.TotpRepository
 import com.chronokey.data.backup.BackupManager
 import com.chronokey.data.local.AppDatabase
@@ -42,8 +44,8 @@ import kotlinx.coroutines.launch
 /**
  * 备份与恢复页。
  *
- * - 导出：选择保存位置 + 设置密码，写出加密备份包
- * - 导入：选择文件 + 输入密码；冲突逐项弹窗，由用户选择保留旧/使用新/两者都保留
+ * - 导出：选择保存位置 + 设置密码，写出加密备份包（TOTP/Passkey/SSH-FIDO/硬件台账）
+ * - 导入：选择文件 + 输入密码；冲突逐项弹窗
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,7 +58,9 @@ fun BackupScreen(onBack: () -> Unit) {
             BackupManager(
                 context = context,
                 totpRepo = TotpRepository(it.totpDao()),
-                passkeyRepo = PasskeyRepository(it.passkeyDao())
+                passkeyRepo = PasskeyRepository(it.passkeyDao()),
+                sshRepo = SshFidoRepository(it.sshFidoDao()),
+                hwRepo = HwKeyRepository(it.hwKeyDao())
             )
         }
     }
@@ -78,14 +82,11 @@ fun BackupScreen(onBack: () -> Unit) {
     ) { uri ->
         val m = manager ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
-        if (password.length < 6) {
-            status = "密码至少 6 位"
-            return@rememberLauncherForActivityResult
-        }
+        if (password.length < 6) { status = "密码至少 6 位"; return@rememberLauncherForActivityResult }
         busy = true
         scope.launch {
             m.export(uri, password.toCharArray())
-                .onSuccess { status = "已导出 $it 条 TOTP" }
+                .onSuccess { status = "已导出 $it 条记录" }
                 .onFailure { status = "导出失败：${it.message}" }
             busy = false
         }
@@ -96,10 +97,7 @@ fun BackupScreen(onBack: () -> Unit) {
     ) { uri ->
         val m = manager ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
-        if (password.length < 6) {
-            status = "密码至少 6 位"
-            return@rememberLauncherForActivityResult
-        }
+        if (password.length < 6) { status = "密码至少 6 位"; return@rememberLauncherForActivityResult }
         busy = true
         scope.launch {
             val resolver = BackupManager.ConflictResolver { issuer, account ->
@@ -110,7 +108,8 @@ fun BackupScreen(onBack: () -> Unit) {
             }
             m.import(uri, password.toCharArray(), resolver)
                 .onSuccess {
-                    status = "导入完成：新增 ${it.added}，跳过 ${it.skipped}，替换 ${it.replaced}，副本 ${it.duplicated}"
+                    status = "导入完成：OTP 新增 ${it.added}，跳过 ${it.skipped}，替换 ${it.replaced}，副本 ${it.duplicated}；" +
+                        "Passkey ${it.passkeyAdded}；SSH ${it.sshAdded}；硬件 ${it.hwAdded}"
                 }
                 .onFailure { status = "导入失败：${it.message}" }
             busy = false
@@ -138,7 +137,7 @@ fun BackupScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "备份包使用密码加密，包含 TOTP 密文与通行密钥元信息，不含通行密钥私钥。",
+                "备份包使用密码加密，包含 TOTP 密文、Passkey 元信息、SSH-FIDO 公钥与硬件密钥台账，不含任何私钥。",
                 style = MaterialTheme.typography.bodyMedium
             )
             OutlinedTextField(
@@ -160,7 +159,7 @@ fun BackupScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("导入备份") }
             Text(
-                "导入采用合并策略：新条目新增；同名条目逐项询问保留旧 / 使用新 / 两者都保留，不删除原有数据。",
+                "导入采用合并策略：新条目新增；OTP 同名条目逐项询问保留旧 / 使用新 / 两者都保留，不删除原有数据。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -174,18 +173,12 @@ fun BackupScreen(onBack: () -> Unit) {
             title = { Text("导入冲突") },
             text = { Text("$issuer / $account 已存在，请选择处理方式。") },
             confirmButton = {
-                TextButton(onClick = { resolveConflict(BackupManager.ConflictChoice.KEEP_OLD) }) {
-                    Text("保留旧")
-                }
+                TextButton(onClick = { resolveConflict(BackupManager.ConflictChoice.KEEP_OLD) }) { Text("保留旧") }
             },
             dismissButton = {
                 Column {
-                    TextButton(onClick = { resolveConflict(BackupManager.ConflictChoice.USE_NEW) }) {
-                        Text("使用新")
-                    }
-                    TextButton(onClick = { resolveConflict(BackupManager.ConflictChoice.KEEP_BOTH) }) {
-                        Text("两者都保留")
-                    }
+                    TextButton(onClick = { resolveConflict(BackupManager.ConflictChoice.USE_NEW) }) { Text("使用新") }
+                    TextButton(onClick = { resolveConflict(BackupManager.ConflictChoice.KEEP_BOTH) }) { Text("两者都保留") }
                 }
             }
         )

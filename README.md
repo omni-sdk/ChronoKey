@@ -1,66 +1,74 @@
 # ChronoKey
 
-离线优先的 Android 凭据管理器：TOTP 验证码 + Passkey 元信息。生成验证码完全离线，Passkey 私钥由系统托管。
+离线优先的 Android 凭据管理器：OTP 全家桶 + 统一凭据台账。所有敏感字段本地加密，无网络依赖。
 
 ## 功能
 
-### TOTP
-- 摄像头扫码添加，仅识别 `otpauth://totp`
-- 手动录入，Base32 校验，可选周期 / 位数 / 算法
-- 列表 30 秒倒计时自动刷新
-- 点击复制（可配置自动清理），长按菜单：复制 / 编辑 / 启停 / 删除
-- 全局搜索：发行方、账号、标签
-- 启用 / 禁用、自定义标签
+### OTP 全家桶
+- TOTP（RFC 6238）：30 秒倒计时自动刷新，支持 SHA1/SHA256/SHA512、6/8 位
+- HOTP（RFC 4226）：持久化计数器，手动步进防重复消耗
+- Steam Guard：Steam 字符集 5 位码
+- 扫码添加：识别 otpauth 二维码
+- 手动录入：类型、发行方、账号、密钥、周期、位数、算法、初始计数器、标签
+- 点击复制（可配置自动清理时长），长按菜单：复制 / 编辑 / 启停 / 删除
+- 隐藏验证码开关：开启后列表显示掩码，防窥屏；复制仍取真实值
 
-### Passkey（Android 14+）
-- 基于 Android CredentialManager 发起注册与认证
-- 私钥由系统 CredentialManager / Keystore 托管，不落 App 数据库
-- 仅保存元信息：RP、账号、credentialId、创建与最后使用时间
-- 与 TOTP 同列表展示，钥匙图标区分
-- 编译开关 `PASSKEY_ENABLED` 可整体关闭，打纯 TOTP 包
+### 统一凭据台账
+| 类型 | 图标 | 说明 |
+| --- | --- | --- |
+| TOTP / HOTP / Steam | 验证码卡片 | 本地可计算 |
+| Passkey | 钥匙 | 元信息台账，私钥由系统托管 |
+| SSH-FIDO | 终端 | OpenSSH sk 公钥存档，不生成私钥 |
+| 硬件密钥 | USB | YubiKey 等实体密钥台账，含恢复码与轮换提醒 |
+
+- 全局搜索：名称、账号、标签
+- 标签归类、启用/禁用
+- Passkey 详情页：元信息 + 二维码图 + 原始文本 + 复制
+
+### 备份与迁移
+- 加密备份包：PBKDF2-HMAC-SHA256(12 万次) + AES-256-GCM
+- 覆盖全部四类数据，不含任何私钥
+- 导入冲突逐项选择：保留旧 / 使用新 / 两者都保留
+- 数据库显式迁移，迁移前自动快照，失败回滚，禁止升级删库
 
 ### 安全与体验
-- Room 持久化，secret 字段 AES-GCM 加密，密钥在 Android Keystore
-- 数据库迁移显式执行，迁移前快照，失败回滚，禁止升级删库
+- secret 字段 AES-GCM 加密，密钥在 Android Keystore
 - 应用锁：指纹 / 人脸 / 设备凭据，切后台 30 秒自动锁定
-- 剪贴板定时清理
+- 剪贴板定时自动清理，时长可调（10–120 秒）
 - 本地日志面板，不记录密钥与验证码
-- 加密备份导出 / 导入，冲突逐项选择，不静默覆盖
+- 主题：跟随系统 / 浅色 / 深色，**切换即时生效**
+
+### 健康检查
+- 同一发行方只有 1 条 OTP → 提示配置备用
+- 超过 180 天未使用 → 提示
+- 硬件密钥到期 → 轮换提醒
+- 硬件密钥标记丢失 → 高危提示
 
 ## 技术栈
 
 | 模块 | 组件 |
-| ---- | ---- |
+| --- | --- |
 | 语言 | Kotlin 2.0.21 |
 | UI | Jetpack Compose + Material3 |
 | 路由 | Navigation Compose |
 | 相机 | CameraX 1.3.4 |
-| 二维码 | ML Kit Barcode Scanning 17.3.0 |
-| 数据库 | Room 2.6.1（KSP），schema v2 |
+| 二维码 | ML Kit Barcode 17.3.0 + ZXing core 3.5.3 |
+| 数据库 | Room 2.6.1（KSP），schema v5 |
 | 加密 | Android Keystore AES-GCM；备份 PBKDF2 + AES-256-GCM |
 | 生物识别 | androidx.biometric 1.1.0 |
 | 通行密钥 | androidx.credentials 1.3.0 |
 | 构建 | AGP 8.7.2 + Gradle 8.10.2 + JDK 17 目标 |
 
-## 目录结构
+## 数据库结构（v5）
 
-```
-ChronoKey/
-├── app/src/main/java/com/chronokey/
-│   ├── data/
-│   │   ├── TotpRepository.kt
-│   │   ├── PasskeyRepository.kt
-│   │   ├── backup/          备份编解码与加解密
-│   │   └── local/           Room 实体、DAO、迁移、快照、Keystore
-│   ├── domain/              TOTP 引擎、otpauth 解析与二维码分流
-│   ├── passkey/             可用性判定、CredentialManager 协调、响应解析
-│   ├── security/            应用锁、设置存储
-│   ├── ui/                  ViewModel、页面、组件、主题、导航
-│   └── util/                本地日志
-├── release/                 发布 APK 与说明
-├── docs/                    架构与构建文档
-└── gradle/                  wrapper 配置
-```
+| 表 | 用途 |
+| --- | --- |
+| totp_items | OTP 凭据（TOTP/HOTP/STEAM），secret 为密文 |
+| passkey_items | Passkey 元信息 + 原始二维码内容 |
+| ssh_fido_items | SSH-FIDO 公钥与策略 |
+| hw_key_items | 硬件密钥台账 |
+
+迁移链：v1 → v2 → v3 → v4 → v5，全部显式、幂等、带快照。
 
 ## 构建
 
@@ -73,22 +81,22 @@ gradle :app:assembleRelease --no-daemon
 
 `local.properties` 指定 SDK 路径；`keystore.properties` 指定 release 签名，二者均不提交。
 
-## 版本与迁移
+## 版本历史
 
-| 版本 | schema | 说明 |
-| --- | --- | --- |
-| 1.0.0 | v1 | 初始版本 |
-| 1.1.0 | v2 | 新增启停、标签、Passkey 元信息、应用锁、备份 |
+| 版本 | versionCode | schema | 内容 |
+| --- | --- | --- | --- |
+| 1.0.0 | 1 | v1 | 基础 TOTP |
+| 1.1.0 | 2 | v2 | 应用锁、加密备份、启停标签搜索、Passkey 元信息 |
+| 1.2.0 | 3 | v4 | 通行密钥扫码登记、详情页二维码与原文 |
+| 1.3.0 | 4 | v5 | OTP 全家桶、SSH-FIDO、硬件台账、健康检查、主题 |
+| 1.3.1 | 5 | v5 | 主题实时切换、验证码隐藏开关、剪贴板时长可调 |
 
-升级使用同一签名密钥，首次启动执行 `MIGRATION_1_2`，迁移前快照至 `filesDir/migration_backup`，失败回滚并提示。
+## 能力边界
 
-## 已知限制
-
-- Passkey 需要 Android 14+，低版本隐藏入口
-- 跨设备 caBLE 扫码注册由系统凭据服务接管，本版本未自研 CTAP2/caBLE 传输层
-- 不支持 USB/NFC 硬件安全密钥（YubiKey）
-- 备份仅含 TOTP 密文与 Passkey 元信息，不含 Passkey 私钥
-- compileSdk 36 下 AGP 8.7.2 有兼容性警告
+- Passkey：本应用做台账登记，认证由 Android 系统凭据服务完成，不接触私钥
+- SSH-FIDO：仅存档公钥，不生成密钥对
+- 硬件密钥：仅台账管理，不参与签名
+- 不支持：FIDO2 自建认证器、WebDAV 同步、PGP、Web3
 
 ## 下载
 

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -41,13 +42,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.chronokey.data.local.HwKeyItem
 import com.chronokey.data.local.PasskeyItem
+import com.chronokey.data.local.SshFidoItem
 import com.chronokey.data.local.TotpItem
 import com.chronokey.security.Settings
 import com.chronokey.ui.HomeViewModel
 import com.chronokey.ui.TokenUi
+import com.chronokey.ui.components.HwKeyCard
 import com.chronokey.ui.components.OtpCard
 import com.chronokey.ui.components.PasskeyCard
+import com.chronokey.ui.components.SshFidoCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,7 +61,10 @@ fun HomeScreen(
     onScan: () -> Unit,
     onManual: () -> Unit,
     onSettings: () -> Unit,
-    onPasskeyClick: (Long) -> Unit
+    onPasskeyClick: (Long) -> Unit,
+    onSshEntry: () -> Unit,
+    onHwEntry: () -> Unit,
+    onHealth: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -66,12 +74,17 @@ fun HomeScreen(
     var editing by remember { mutableStateOf<TotpItem?>(null) }
     var passkeyLongPress by remember { mutableStateOf<PasskeyItem?>(null) }
     var passkeyDelete by remember { mutableStateOf<PasskeyItem?>(null) }
+    var sshDetail by remember { mutableStateOf<SshFidoItem?>(null) }
+    var hwDetail by remember { mutableStateOf<HwKeyItem?>(null) }
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text("验证器") },
+                title = { Text("ChronoKey") },
                 actions = {
+                    IconButton(onClick = onHealth) {
+                        Icon(Icons.Default.Favorite, contentDescription = "健康检查")
+                    }
                     IconButton(onClick = onSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "设置")
                     }
@@ -85,7 +98,9 @@ fun HomeScreen(
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(text = { Text("扫码添加") }, onClick = { menuExpanded = false; onScan() })
-                    DropdownMenuItem(text = { Text("手动输入") }, onClick = { menuExpanded = false; onManual() })
+                    DropdownMenuItem(text = { Text("手动录入 OTP") }, onClick = { menuExpanded = false; onManual() })
+                    DropdownMenuItem(text = { Text("录入 SSH-FIDO") }, onClick = { menuExpanded = false; onSshEntry() })
+                    DropdownMenuItem(text = { Text("录入硬件密钥") }, onClick = { menuExpanded = false; onHwEntry() })
                 }
             }
         }
@@ -97,7 +112,7 @@ fun HomeScreen(
             OutlinedTextField(
                 value = state.query,
                 onValueChange = viewModel::setQuery,
-                label = { Text("搜索发行方 / 账号 / 标签") },
+                label = { Text("搜索名称 / 账号 / 标签") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             )
@@ -110,6 +125,34 @@ fun HomeScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
                     else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        items(state.filtered, key = { "totp-${it.item.id}" }) { token ->
+                            OtpCard(
+                                issuer = token.item.issuer,
+                                account = token.item.account,
+                                code = token.code,
+                                displayCode = token.displayCode,
+                                remaining = token.remaining,
+                                progress = token.progress,
+                                enabled = token.item.enabled,
+                                hideCodes = state.hideCodes,
+                                tags = token.item.tags,
+                                type = token.item.type,
+                                counter = token.item.counter,
+                                onStepCounter = { viewModel.stepHotpCounter(token.item) },
+                                onClick = {
+                                    if (!token.item.enabled) {
+                                        Toast.makeText(context, "该条目已禁用", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val clear = Settings.isClipClearEnabled(context)
+                                        val secs = Settings.clipClearSeconds(context)
+                                        copyToClipboard(context, token.code, if (clear) secs else 0)
+                                        viewModel.markUsed(token.item)
+                                        Toast.makeText(context, "已复制验证码", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onLongClick = { actionTarget = token }
+                            )
+                        }
                         items(state.filteredPasskeys, key = { "pk-${it.id}" }) { pk ->
                             PasskeyCard(
                                 rpName = pk.rpName,
@@ -122,27 +165,24 @@ fun HomeScreen(
                                 onLongClick = { passkeyLongPress = pk }
                             )
                         }
-                        items(state.filtered, key = { "totp-${it.item.id}" }) { token ->
-                            OtpCard(
-                                issuer = token.item.issuer,
-                                account = token.item.account,
-                                code = token.code,
-                                remaining = token.remaining,
-                                progress = token.progress,
-                                enabled = token.item.enabled,
-                                tags = token.item.tags,
-                                onClick = {
-                                    if (!token.item.enabled) {
-                                        Toast.makeText(context, "该条目已禁用", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        val clear = Settings.isClipClearEnabled(context)
-                                        val secs = Settings.clipClearSeconds(context)
-                                        copyToClipboard(context, token.code, if (clear) secs else 0)
-                                        viewModel.markUsed(token.item)
-                                        Toast.makeText(context, "验证码已复制", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                onLongClick = { actionTarget = token }
+                        items(state.filteredSsh, key = { "ssh-${it.id}" }) { ssh ->
+                            SshFidoCard(
+                                label = ssh.label,
+                                publicKey = ssh.publicKey,
+                                tags = ssh.tags,
+                                onClick = { sshDetail = ssh },
+                                onLongClick = { sshDetail = ssh }
+                            )
+                        }
+                        items(state.filteredHw, key = { "hw-${it.id}" }) { hw ->
+                            HwKeyCard(
+                                model = hw.model,
+                                serial = hw.serial,
+                                boundSite = hw.boundSite,
+                                lost = hw.lost,
+                                tags = hw.tags,
+                                onClick = { hwDetail = hw },
+                                onLongClick = { hwDetail = hw }
                             )
                         }
                     }
@@ -155,7 +195,15 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { actionTarget = null },
             title = { Text(token.item.issuer) },
-            text = { Text(token.item.account) },
+            text = {
+                Column {
+                    Text(token.item.account)
+                    Text(
+                        "当前验证码：${if (state.hideCodes) token.displayCode else token.code}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
             confirmButton = { TextButton(onClick = { actionTarget = null }) { Text("关闭") } },
             dismissButton = {
                 Column {
@@ -180,7 +228,7 @@ fun HomeScreen(
     pendingDelete?.let { item ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("删除令牌") },
+            title = { Text("删除凭据") },
             text = { Text("确定删除 ${item.issuer} / ${item.account} 吗？") },
             confirmButton = {
                 TextButton(onClick = { viewModel.deleteToken(item); pendingDelete = null }) { Text("删除") }
@@ -205,10 +253,7 @@ fun HomeScreen(
             confirmButton = { TextButton(onClick = { passkeyLongPress = null }) { Text("关闭") } },
             dismissButton = {
                 Column {
-                    TextButton(onClick = {
-                        onPasskeyClick(pk.id)
-                        passkeyLongPress = null
-                    }) { Text("查看详情") }
+                    TextButton(onClick = { onPasskeyClick(pk.id); passkeyLongPress = null }) { Text("查看详情") }
                     TextButton(onClick = { passkeyDelete = pk; passkeyLongPress = null }) { Text("删除") }
                 }
             }
@@ -219,11 +264,66 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { passkeyDelete = null },
             title = { Text("删除登记") },
-            text = { Text("将移除本应用中的元信息与保存的原始二维码内容。系统凭据库中的私钥请在系统设置中管理。") },
+            text = { Text("将移除本应用中的元信息与原始二维码内容，不影响系统凭据库。") },
             confirmButton = {
                 TextButton(onClick = { viewModel.deletePasskey(pk); passkeyDelete = null }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = { passkeyDelete = null }) { Text("取消") } }
+        )
+    }
+
+    sshDetail?.let { ssh ->
+        AlertDialog(
+            onDismissRequest = { sshDetail = null },
+            title = { Text(ssh.label) },
+            text = {
+                Column {
+                    Text("公钥：", style = MaterialTheme.typography.labelMedium)
+                    Text(ssh.publicKey, style = MaterialTheme.typography.bodySmall)
+                    Text("应用：${ssh.application}")
+                    Text("PIN：${ssh.pinPolicy}　触摸：${ssh.touchPolicy}")
+                    if (ssh.note.isNotBlank()) Text("备注：${ssh.note}")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    copyToClipboard(context, ssh.publicKey, 0)
+                    Toast.makeText(context, "公钥已复制", Toast.LENGTH_SHORT).show()
+                }) { Text("复制公钥") }
+            },
+            dismissButton = {
+                Column {
+                    TextButton(onClick = { sshDetail = null }) { Text("关闭") }
+                    TextButton(onClick = { viewModel.deleteSshKey(ssh); sshDetail = null }) { Text("删除") }
+                }
+            }
+        )
+    }
+
+    hwDetail?.let { hw ->
+        AlertDialog(
+            onDismissRequest = { hwDetail = null },
+            title = { Text(hw.model) },
+            text = {
+                Column {
+                    if (hw.serial.isNotBlank()) Text("序列号：${hw.serial}")
+                    if (hw.boundSite.isNotBlank()) Text("绑定站点：${hw.boundSite}")
+                    if (hw.location.isNotBlank()) Text("存放位置：${hw.location}")
+                    if (hw.recoveryCodes.isNotBlank()) Text("恢复码：${hw.recoveryCodes}")
+                    if (hw.note.isNotBlank()) Text("备注：${hw.note}")
+                    if (hw.lost) Text("状态：已标记丢失", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = { TextButton(onClick = { hwDetail = null }) { Text("关闭") } },
+            dismissButton = {
+                Column {
+                    TextButton(onClick = {
+                        viewModel.markHwKeyLost(hw, !hw.lost)
+                        hwDetail = null
+                    }) { Text(if (hw.lost) "取消丢失标记" else "标记丢失") }
+                    TextButton(onClick = { viewModel.deleteHwKey(hw); hwDetail = null }) { Text("删除") }
+                }
+            }
         )
     }
 }

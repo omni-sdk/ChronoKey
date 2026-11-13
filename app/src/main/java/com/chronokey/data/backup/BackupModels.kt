@@ -5,15 +5,19 @@ package com.chronokey.data.backup
  *
  * 安全约束：
  * - secretCipher 保持原密文，备份中不解密
- * - passkey 仅含元信息，不含私钥（私钥由系统托管，无法导出）
+ * - passkey 仅含元信息，不含私钥
+ * - ssh_fido 仅公钥与策略，不含私钥
+ * - hw_key 为纯台账数据
  *
- * JSON 编解码见 [BackupCodec]，使用系统 org.json，不引入额外序列化依赖。
+ * JSON 编解码见 [BackupCodec]，使用系统 org.json。
  */
 data class BackupPackage(
-    val version: Int = 1,
+    val version: Int = 2,
     val exportedAt: Long,
     val totp: List<BackupTotp>,
-    val passkey: List<BackupPasskey>
+    val passkey: List<BackupPasskey>,
+    val sshFido: List<BackupSshFido> = emptyList(),
+    val hwKey: List<BackupHwKey> = emptyList()
 )
 
 data class BackupTotp(
@@ -26,8 +30,10 @@ data class BackupTotp(
     val createdAt: Long,
     val sortOrder: Int = 0,
     val enabled: Boolean = true,
+    val type: String = "TOTP",
     val tags: String = "",
-    val lastUsedAt: Long = 0L
+    val lastUsedAt: Long = 0L,
+    val counter: Long = 0L
 )
 
 data class BackupPasskey(
@@ -37,5 +43,34 @@ data class BackupPasskey(
     val credentialId: String,
     val createdAt: Long,
     val lastUsedAt: Long = 0L,
-    val tags: String = ""
+    val tags: String = "",
+    val source: String = "SYSTEM",
+    val rawPayload: String = ""
+)
+
+data class BackupSshFido(
+    val label: String,
+    val publicKey: String,
+    val application: String,
+    val pinPolicy: String,
+    val touchPolicy: String,
+    val deviceId: String,
+    val tags: String,
+    val note: String,
+    val createdAt: Long,
+    val lastUsedAt: Long = 0L
+)
+
+data class BackupHwKey(
+    val model: String,
+    val serial: String,
+    val boundSite: String,
+    val location: String,
+    val recoveryCodes: String,
+    val rotateAt: Long,
+    val note: String,
+    val tags: String,
+    val lost: Boolean,
+    val createdAt: Long,
+    val updatedAt: Long
 )

@@ -6,7 +6,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,22 +23,23 @@ import com.chronokey.security.LockManager
 import com.chronokey.security.Settings
 import com.chronokey.ui.navigation.AppNavHost
 import com.chronokey.ui.theme.ChronoKeyTheme
-import com.chronokey.util.LocalLogger
+import com.chronokey.ui.theme.ThemeStore
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        // 进程启动时恢复主题，之后以 ThemeStore 的内存状态为准，改设置即时生效
+        ThemeStore.ensureLoaded(this)
+
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_STOP -> LockManager.onBackground()
-                else -> Unit
-            }
+            if (event == Lifecycle.Event.ON_STOP) LockManager.onBackground()
         })
 
         setContent {
-            ChronoKeyTheme {
+            val mode by ThemeStore.mode.collectAsStateWithLifecycle()
+            ChronoKeyTheme(mode = mode) {
                 val lockEnabled = Settings.isAppLockEnabled(this)
                 var unlocked by remember { mutableStateOf(!lockEnabled) }
                 if (!unlocked) {
@@ -48,7 +48,7 @@ class MainActivity : FragmentActivity() {
                             LockManager.authenticate(
                                 activity = this@MainActivity,
                                 onSuccess = { unlocked = true },
-                                onFail = { /* 保持锁定 */ }
+                                onFail = { }
                             )
                         }
                     )
@@ -63,9 +63,10 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun LockScreen(onUnlock: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        androidx.compose.foundation.layout.Column(
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text("ChronoKey 已锁定", style = MaterialTheme.typography.titleLarge)
-            androidx.compose.foundation.layout.Spacer(Modifier)
             Button(onClick = onUnlock) { Text("验证身份") }
         }
     }

@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,9 +30,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chronokey.data.local.TotpItem
 
 /**
- * TOTP 卡片。enabled=false 时置灰并隐藏倒计时进度。
+ * OTP 卡片。
+ *
+ * @param displayCode 已按设置处理过的展示码：默认是实际数字，开启隐藏时是掩码
+ * @param hideCodes 是否处于隐藏模式，用于调整字号（掩码字符较宽）
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -36,14 +44,27 @@ fun OtpCard(
     issuer: String,
     account: String,
     code: String,
+    displayCode: String,
     remaining: Int,
     progress: Float,
     enabled: Boolean = true,
+    hideCodes: Boolean = false,
     tags: String = "",
+    type: String = TotpItem.TYPE_TOTP,
+    counter: Long = 0L,
+    onStepCounter: (() -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val alpha = if (enabled) 1f else 0.45f
+    val isHotp = type == TotpItem.TYPE_HOTP
+    val isSteam = type == TotpItem.TYPE_STEAM
+    val typeLabel = when (type) {
+        TotpItem.TYPE_HOTP -> "HOTP"
+        TotpItem.TYPE_STEAM -> "Steam"
+        else -> "TOTP"
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -64,12 +85,20 @@ fun OtpCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = issuer,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = issuer,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = typeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = alpha)
+                            )
+                        }
                         Text(
                             text = account,
                             style = MaterialTheme.typography.bodySmall,
@@ -84,37 +113,58 @@ fun OtpCard(
                         }
                     }
                     Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = code.chunked(3).joinToString(" "),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
-                        fontSize = 28.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = when {
+                                hideCodes -> displayCode
+                                isSteam -> displayCode
+                                else -> displayCode.chunked(3).joinToString(" ")
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
+                            fontSize = if (hideCodes) 24.sp else 28.sp
+                        )
+                        if (isHotp && enabled && onStepCounter != null) {
+                            IconButton(onClick = onStepCounter) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "步进计数器",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
-                if (enabled) {
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .background(Color.Transparent),
-                        color = if (remaining <= 5) Color(0xFFB3261E) else MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "${remaining}s",
+                when {
+                    !enabled -> Text(
+                        "已禁用",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
-                    Text(
-                        text = "已禁用",
+                    isHotp -> Text(
+                        "计数器：$counter　点击复制，点刷新推进",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    else -> {
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .background(Color.Transparent),
+                            color = if (remaining <= 5) Color(0xFFB3261E) else MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${remaining}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

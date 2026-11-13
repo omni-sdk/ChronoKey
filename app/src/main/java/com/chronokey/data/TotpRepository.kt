@@ -6,12 +6,12 @@ import com.chronokey.data.local.TotpItem
 import kotlinx.coroutines.flow.Flow
 
 /**
- * TOTP 仓库层：封装明文/密文转换与条目增删改查。
+ * OTP 仓库层：封装明文/密文转换与条目增删改查。
  *
  * 约束：
  * - 落库前 secret 必须加密，读取时按需解密
- * - 备份导出使用 [getAllRaw] 取密文原样，避免二次加解密
- * - 备份导入使用 [insertEncrypted] 直接写入密文
+ * - 备份导出使用 [getAllRaw] 取密文原样
+ * - HOTP 计数器通过 [incrementCounter] 原子推进，防止重复消耗
  */
 class TotpRepository(private val dao: TotpDao) {
 
@@ -26,15 +26,16 @@ class TotpRepository(private val dao: TotpDao) {
         val createdAt: Long,
         val sortOrder: Int,
         val enabled: Boolean,
+        val type: String,
         val tags: String,
-        val lastUsedAt: Long
+        val lastUsedAt: Long,
+        val counter: Long
     )
 
     fun observeAll(): Flow<List<TotpItem>> = dao.observeAll()
 
     suspend fun getAllDomain(): List<DomainItem> = dao.getAll().map { it.toDomain() }
 
-    /** 导出专用：返回含密文的原始条目，不做解密。 */
     suspend fun getAllRaw(): List<TotpItem> = dao.getAll()
 
     suspend fun findByIssuerAccount(issuer: String, account: String): TotpItem? =
@@ -51,8 +52,10 @@ class TotpRepository(private val dao: TotpDao) {
         createdAt = createdAt,
         sortOrder = sortOrder,
         enabled = enabled,
+        type = type,
         tags = tags,
-        lastUsedAt = lastUsedAt
+        lastUsedAt = lastUsedAt,
+        counter = counter
     )
 
     suspend fun add(
@@ -62,7 +65,9 @@ class TotpRepository(private val dao: TotpDao) {
         period: Int = 30,
         digits: Int = 6,
         algorithm: String = "SHA1",
-        tags: String = ""
+        tags: String = "",
+        type: String = TotpItem.TYPE_TOTP,
+        counter: Long = 0L
     ): Long {
         val encrypted = SecureStorage.encrypt(secretPlain)
         return dao.insert(
@@ -73,7 +78,9 @@ class TotpRepository(private val dao: TotpDao) {
                 period = period,
                 digits = digits,
                 algorithm = algorithm,
-                tags = tags
+                tags = tags,
+                type = type,
+                counter = counter
             )
         )
     }
@@ -87,6 +94,13 @@ class TotpRepository(private val dao: TotpDao) {
 
     suspend fun markUsed(item: TotpItem, at: Long = System.currentTimeMillis()) =
         dao.update(item.copy(lastUsedAt = at))
+
+    /** HOTP 使用一次后推进计数器，返回新值。 */
+    suspend fun incrementCounter(item: TotpItem): Long {
+        val next = item.counter + 1
+        dao.update(item.copy(counter = next, lastUsedAt = System.currentTimeMillis()))
+        return next
+    }
 
     suspend fun delete(item: TotpItem) = dao.delete(item)
 

@@ -2,8 +2,11 @@ package com.chronokey.data.backup
 
 import android.content.Context
 import android.net.Uri
+import com.chronokey.data.HwKeyRepository
 import com.chronokey.data.PasskeyRepository
+import com.chronokey.data.SshFidoRepository
 import com.chronokey.data.TotpRepository
+import com.chronokey.data.local.HwKeyItem
 import com.chronokey.data.local.TotpItem
 import com.chronokey.util.LocalLogger
 import kotlinx.coroutines.Dispatchers
@@ -21,13 +24,15 @@ import javax.crypto.spec.SecretKeySpec
  * 文件格式：MAGIC(4) + version(1) + salt(16) + iv(12) + cipherText
  * - 明文 JSON 由 [BackupCodec] 生成，再用密码经 PBKDF2-HMAC-SHA256 派生的密钥做 AES-256-GCM 加密
  * - secret 以密文原样导出，备份过程不解密
- * - passkey 私钥由系统托管，只备份元信息
+ * - passkey / ssh_fido / hw_key 均不含私钥，只有元信息
  * - 导入冲突由 [ConflictResolver] 决定，不静默覆盖
  */
 class BackupManager(
     private val context: Context,
     private val totpRepo: TotpRepository,
-    private val passkeyRepo: PasskeyRepository
+    private val passkeyRepo: PasskeyRepository,
+    private val sshRepo: SshFidoRepository,
+    private val hwRepo: HwKeyRepository
 ) {
 
     enum class ConflictChoice { KEEP_OLD, USE_NEW, KEEP_BOTH }
@@ -42,25 +47,42 @@ class BackupManager(
         val replaced: Int,
         val duplicated: Int,
         val passkeyAdded: Int,
-        val passkeySkipped: Int
+        val passkeySkipped: Int,
+        val sshAdded: Int,
+        val hwAdded: Int
     )
 
     suspend fun export(uri: Uri, password: CharArray): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val rawTotp = totpRepo.getAllRaw()
             val rawPasskey = passkeyRepo.getAllOnce()
+            val rawSsh = sshRepo.getAllOnce()
+            val rawHw = hwRepo.getAllOnce()
+
             val pkg = BackupPackage(
                 exportedAt = System.currentTimeMillis(),
                 totp = rawTotp.map { it.toBackup() },
                 passkey = rawPasskey.map {
                     BackupPasskey(
-                        rpId = it.rpId,
-                        rpName = it.rpName,
-                        account = it.account,
-                        credentialId = it.credentialId,
-                        createdAt = it.createdAt,
-                        lastUsedAt = it.lastUsedAt,
-                        tags = it.tags
+                        rpId = it.rpId, rpName = it.rpName, account = it.account,
+                        credentialId = it.credentialId, createdAt = it.createdAt,
+                        lastUsedAt = it.lastUsedAt, tags = it.tags,
+                        source = it.source, rawPayload = it.rawPayload
+                    )
+                },
+                sshFido = rawSsh.map {
+                    BackupSshFido(
+                        label = it.label, publicKey = it.publicKey, application = it.application,
+                        pinPolicy = it.pinPolicy, touchPolicy = it.touchPolicy, deviceId = it.deviceId,
+                        tags = it.tags, note = it.note, createdAt = it.createdAt, lastUsedAt = it.lastUsedAt
+                    )
+                },
+                hwKey = rawHw.map {
+                    BackupHwKey(
+                        model = it.model, serial = it.serial, boundSite = it.boundSite,
+                        location = it.location, recoveryCodes = it.recoveryCodes, rotateAt = it.rotateAt,
+                        note = it.note, tags = it.tags, lost = it.lost,
+                        createdAt = it.createdAt, updatedAt = it.updatedAt
                     )
                 }
             )
@@ -68,8 +90,11 @@ class BackupManager(
             val bytes = encrypt(plain, password)
             context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                 ?: error("无法打开输出流")
-            LocalLogger.log(context, "BACKUP_EXPORT", "totp=${rawTotp.size} passkey=${rawPasskey.size}")
-            rawTotp.size + rawPasskey.size
+            LocalLogger.log(
+                context, "BACKUP_EXPORT",
+                "totp=${rawTotp.size} pk=${rawPasskey.size} ssh=${rawSsh.size} hw=${rawHw.size}"
+            )
+            rawTotp.size + rawPasskey.size + rawSsh.size + rawHw.size
         }.onFailure { LocalLogger.log(context, "BACKUP_EXPORT_FAIL", it.javaClass.simpleName) }
     }
 
@@ -105,7 +130,9 @@ class BackupManager(
                                     digits = t.digits,
                                     algorithm = t.algorithm,
                                     enabled = t.enabled,
-                                    tags = t.tags
+                                    type = t.type,
+                                    tags = t.tags,
+                                    counter = t.counter
                                 )
                             )
                             replaced++
@@ -121,14 +148,11 @@ class BackupManager(
             var passkeyAdded = 0
             var passkeySkipped = 0
             pkg.passkey.forEach { p ->
-                val existing = passkeyRepo.findByCredentialId(p.credentialId)
-                if (existing == null) {
+                if (passkeyRepo.findByCredentialId(p.credentialId) == null) {
                     passkeyRepo.add(
-                        rpId = p.rpId,
-                        rpName = p.rpName,
-                        account = p.account,
-                        credentialId = p.credentialId,
-                        tags = p.tags
+                        rpId = p.rpId, rpName = p.rpName, account = p.account,
+                        credentialId = p.credentialId, tags = p.tags,
+                        source = p.source, rawPayload = p.rawPayload
                     )
                     passkeyAdded++
                 } else {
@@ -136,11 +160,35 @@ class BackupManager(
                 }
             }
 
+            var sshAdded = 0
+            pkg.sshFido.forEach { s ->
+                val exists = sshRepo.getAllOnce().any { it.publicKey == s.publicKey }
+                if (!exists) {
+                    sshRepo.add(
+                        s.label, s.publicKey, s.application, s.pinPolicy,
+                        s.touchPolicy, s.deviceId, s.tags, s.note
+                    )
+                    sshAdded++
+                }
+            }
+
+            var hwAdded = 0
+            pkg.hwKey.forEach { k ->
+                val exists = hwRepo.getAllOnce().any { it.serial == k.serial && k.serial.isNotBlank() }
+                if (!exists) {
+                    hwRepo.add(
+                        k.model, k.serial, k.boundSite, k.location,
+                        k.recoveryCodes, k.rotateAt, k.note, k.tags
+                    )
+                    hwAdded++
+                }
+            }
+
             LocalLogger.log(
                 context, "BACKUP_IMPORT",
-                "added=$added skipped=$skipped replaced=$replaced dup=$duplicated pkAdd=$passkeyAdded pkSkip=$passkeySkipped"
+                "totp+$added skip=$skipped rep=$replaced dup=$duplicated pk=$passkeyAdded ssh=$sshAdded hw=$hwAdded"
             )
-            ImportResult(added, skipped, replaced, duplicated, passkeyAdded, passkeySkipped)
+            ImportResult(added, skipped, replaced, duplicated, passkeyAdded, passkeySkipped, sshAdded, hwAdded)
         }.onFailure { LocalLogger.log(context, "BACKUP_IMPORT_FAIL", it.javaClass.simpleName) }
     }
 
@@ -154,8 +202,10 @@ class BackupManager(
         createdAt = createdAt,
         sortOrder = sortOrder,
         enabled = enabled,
+        type = type,
         tags = tags,
-        lastUsedAt = lastUsedAt
+        lastUsedAt = lastUsedAt,
+        counter = counter
     )
 
     private fun BackupTotp.toEntity(accountSuffix: String = "") = TotpItem(
@@ -168,8 +218,10 @@ class BackupManager(
         createdAt = if (accountSuffix.isEmpty()) createdAt else System.currentTimeMillis(),
         sortOrder = sortOrder,
         enabled = enabled,
+        type = type,
         tags = tags,
-        lastUsedAt = lastUsedAt
+        lastUsedAt = lastUsedAt,
+        counter = counter
     )
 
     private fun encrypt(plain: ByteArray, password: CharArray): ByteArray {
@@ -203,7 +255,7 @@ class BackupManager(
     }
 
     private companion object {
-        val MAGIC = byteArrayOf(0x43, 0x4B, 0x42, 0x31) // "CKB1"
+        val MAGIC = byteArrayOf(0x43, 0x4B, 0x42, 0x31)
         const val FORMAT_VERSION: Byte = 1
     }
 }
